@@ -22,7 +22,7 @@
       width: 100%;
       height: 100%;
       overflow: hidden;
-      background-color: #F7F8FA;
+      background-color: #f7f7f7;
       touch-action: none;
       overscroll-behavior: none;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
@@ -35,11 +35,15 @@
       height: 100%;
       display: block;
       touch-action: none;
-      cursor: crosshair;
+      cursor: grab;
+    }
+
+    #viewport.dragging {
+      cursor: grabbing;
     }
 
     /* =========================================================
-       CENTER CROSSHAIR RETICLE (+)
+       CENTER CROSSHAIR RETICLE (+) — Strictly fixed at center
        ========================================================= */
     #reticle {
       position: fixed;
@@ -56,7 +60,7 @@
     #reticle::after {
       content: "";
       position: absolute;
-      background-color: rgba(31, 41, 55, 0.72);
+      background-color: #111111;
       border-radius: 1px;
     }
 
@@ -287,183 +291,75 @@
 
   <script type="module">
     import * as THREE from 'three';
+    import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
     // =========================================================================
-    // 1. CITY DATA LAYER (PLATEAU-ready mock data — strictly separated from engine)
-    //    Replace or override via external JSON / PLATEAU GLB loader in future phases.
-    // =========================================================================
-    const CITY_DATA = {
-      meta: {
-        name: 'Musashi-Kosugi District (Mock Base)',
-        coordinateSystem: 'local-meters'
-      },
-      cameraStart: {
-        position: [135, 78, 145],
-        yaw: 0.72,      // radians
-        pitch: -0.34    // radians
-      },
-      ground: {
-        size: 900,
-        gridDivisions: 90
-      },
-      // Crossing rail corridors inspired by Tokyu Toyoko/Meguro (N-S) & JR Nambu/Yokosuka
-      railways: [
-        // Tokyu elevated corridor (North-South)
-        { x: -12, z: 0, width: 14, length: 760, elevation: 7.5, rotationY: 0, tracks: 4 },
-        // JR Nambu Line corridor (East-West slightly angled)
-        { x: 0, z: -48, width: 11, length: 760, elevation: 0.35, rotationY: Math.PI / 2 - 0.14, tracks: 2 },
-        // JR Yokosuka / Shinkansen corridor (East side, diagonal)
-        { x: 118, z: 40, width: 16, length: 760, elevation: 8.5, rotationY: 0.42, tracks: 4 }
-      ],
-      // Major monochrome road axes
-      roads: [
-        { x: -12, z: 18, width: 18, length: 700, rotationY: Math.PI / 2 },
-        { x: 46, z: 10, width: 16, length: 680, rotationY: 0 },
-        { x: -72, z: 10, width: 14, length: 680, rotationY: 0 },
-        { x: 20, z: -102, width: 14, length: 660, rotationY: Math.PI / 2 },
-        { x: 20, z: 118, width: 14, length: 660, rotationY: Math.PI / 2 }
-      ],
-      // Buildings: tone = 'white' | 'light' | 'mid'
-      buildings: [
-        // --- Station & Viaduct Core ---
-        { id: 'st-tokyu', x: -12, z: -6, w: 22, d: 86, h: 16, tone: 'mid' },
-        { id: 'st-tokyu-roof', x: -12, z: -6, w: 25, d: 72, h: 3, yBase: 16, tone: 'white' },
-        { id: 'st-nambu', x: 8, z: -48, w: 54, d: 18, h: 11, tone: 'light' },
-        { id: 'st-yokosuka', x: 106, z: 16, w: 24, d: 92, h: 14, rotY: 0.42, tone: 'mid' },
-
-        // --- East / South-East Tower Mansion Cluster (Musashi-Kosugi Iconic Skyline) ---
-        { id: 'tw-01', x: 22, z: 46, w: 22, d: 22, h: 138, tone: 'white' },
-        { id: 'tw-01-base', x: 22, z: 46, w: 30, d: 30, h: 14, tone: 'light' },
-
-        { id: 'tw-02', x: 74, z: 54, w: 24, d: 20, h: 152, tone: 'white' },
-        { id: 'tw-02-base', x: 74, z: 54, w: 32, d: 28, h: 12, tone: 'light' },
-
-        { id: 'tw-03', x: 76, z: -8, w: 21, d: 21, h: 126, tone: 'white' },
-        { id: 'tw-04', x: 24, z: -12, w: 20, d: 18, h: 112, tone: 'light' },
-
-        { id: 'tw-05', x: 78, z: 98, w: 22, d: 22, h: 132, tone: 'white' },
-        { id: 'tw-06', x: 18, z: 96, w: 20, d: 20, h: 104, tone: 'light' },
-
-        // --- Commercial Complexes (Grand Tree / Lalaport-like mid-rise slabs) ---
-        { id: 'com-01', x: 74, z: 24, w: 38, d: 28, h: 22, tone: 'mid' },
-        { id: 'com-02', x: 20, z: 18, w: 28, d: 24, h: 26, tone: 'light' },
-        { id: 'com-03', x: -42, z: -10, w: 26, d: 44, h: 32, tone: 'light' },
-        { id: 'com-04', x: -42, z: 44, w: 28, d: 26, h: 24, tone: 'mid' },
-
-        // --- West / North Mid-Rise & Residential Blocks ---
-        { id: 'tw-west-01', x: -46, z: 86, w: 20, d: 20, h: 88, tone: 'white' },
-        { id: 'tw-north-01', x: -44, z: -82, w: 22, d: 20, h: 94, tone: 'white' },
-        { id: 'tw-north-02', x: 16, z: -84, w: 20, d: 18, h: 78, tone: 'light' },
-
-        { id: 'res-01', x: -96, z: -20, w: 20, d: 16, h: 22, tone: 'light' },
-        { id: 'res-02', x: -98, z: 12, w: 18, d: 24, h: 18, tone: 'white' },
-        { id: 'res-03', x: -96, z: 48, w: 22, d: 18, h: 26, tone: 'mid' },
-        { id: 'res-04', x: -100, z: 82, w: 20, d: 22, h: 15, tone: 'white' },
-        { id: 'res-05', x: -98, z: -64, w: 24, d: 20, h: 20, tone: 'light' },
-        { id: 'res-06', x: -94, z: -96, w: 18, d: 18, h: 14, tone: 'white' },
-
-        { id: 'res-07', x: -44, z: -124, w: 28, d: 18, h: 18, tone: 'light' },
-        { id: 'res-08', x: 14, z: -126, w: 24, d: 18, h: 24, tone: 'mid' },
-        { id: 'res-09', x: 64, z: -86, w: 26, d: 22, h: 30, tone: 'light' },
-        { id: 'res-10', x: 66, z: -126, w: 22, d: 20, h: 16, tone: 'white' },
-
-        { id: 'res-11', x: 132, z: -42, w: 24, d: 20, h: 28, tone: 'light' },
-        { id: 'res-12', x: 146, z: 68, w: 26, d: 22, h: 34, tone: 'white' },
-        { id: 'res-13', x: 138, z: 112, w: 22, d: 20, h: 22, tone: 'mid' },
-        { id: 'res-14', x: -46, z: 138, w: 26, d: 18, h: 16, tone: 'white' },
-        { id: 'res-15', x: 16, z: 142, w: 28, d: 20, h: 20, tone: 'light' },
-        { id: 'res-16', x: 74, z: 144, w: 24, d: 18, h: 26, tone: 'white' },
-
-        // Low-rise residential filler blocks for urban fabric
-        { id: 'low-01', x: -132, z: -38, w: 14, d: 12, h: 9, tone: 'white' },
-        { id: 'low-02', x: -134, z: -14, w: 12, d: 14, h: 11, tone: 'light' },
-        { id: 'low-03', x: -132, z: 16, w: 16, d: 12, h: 8, tone: 'white' },
-        { id: 'low-04', x: -136, z: 42, w: 14, d: 14, h: 10, tone: 'light' },
-        { id: 'low-05', x: -132, z: 70, w: 16, d: 12, h: 12, tone: 'white' },
-        { id: 'low-06', x: -130, z: 104, w: 18, d: 14, h: 9, tone: 'mid' },
-        { id: 'low-07', x: -94, z: 136, w: 16, d: 16, h: 11, tone: 'white' },
-        { id: 'low-08', x: -14, z: -124, w: 18, d: 16, h: 13, tone: 'white' },
-        { id: 'low-09', x: 116, z: -84, w: 20, d: 16, h: 15, tone: 'light' },
-        { id: 'low-10', x: 158, z: -6, w: 20, d: 18, h: 18, tone: 'white' },
-        { id: 'low-11', x: 164, z: 32, w: 18, d: 22, h: 14, tone: 'light' },
-        { id: 'low-12', x: 174, z: 96, w: 20, d: 18, h: 12, tone: 'white' }
-      ]
-    };
-
-    // =========================================================================
-    // 2. ARCHITECTURAL MATERIAL PALETTE & REUSABLE STYLE HELPER (PLATEAU-ready)
+    // 1. ARCHITECTURAL PALETTE & PLATEAU STYLE HELPER
     // =========================================================================
     const PALETTE = {
-      bg: 0xF7F8FA,
-      fog: 0xF7F8FA,
-      ground: 0xF7F8FA,
-      gridMajor: 0xD0D5DD,
-      gridMinor: 0xE6E9EF,
-      road: 0xECEFF3,
-      roadEdge: 0x98A2B3,
-      railBed: 0xE4E7EC,
-      railLine: 0x374151,
-      edgeDark: 0x1F2937,
-      edgeSoft: 0x4B5563
+      bg: 0xf7f7f7,
+      fog: 0xf7f7f7,
+      gridMajor: 0xbcbcbc,
+      gridMinor: 0xd8d8d8,
+      faceWhite: 0xffffff,
+      faceLight: 0xf0f1f3,
+      edgeDark: 0x222222
     };
 
-    // Shared flat/matte Lambert materials with polygonOffset to avoid z-fighting with edges
+    // Shared matte materials with polygonOffset to prevent z-fighting with outlines
     const SHARED_MATERIALS = {
       white: new THREE.MeshLambertMaterial({
-        color: 0xFFFFFF,
+        color: PALETTE.faceWhite,
         polygonOffset: true,
         polygonOffsetFactor: 1,
         polygonOffsetUnits: 1
       }),
       light: new THREE.MeshLambertMaterial({
-        color: 0xF2F4F7,
+        color: PALETTE.faceLight,
         polygonOffset: true,
         polygonOffsetFactor: 1,
         polygonOffsetUnits: 1
       }),
-      mid: new THREE.MeshLambertMaterial({
-        color: 0xE4E7EC,
-        polygonOffset: true,
-        polygonOffsetFactor: 1,
-        polygonOffsetUnits: 1
-      }),
-      edgeDark: new THREE.LineBasicMaterial({ color: PALETTE.edgeDark }),
-      edgeSoft: new THREE.LineBasicMaterial({ color: PALETTE.edgeSoft })
+      edgeDark: new THREE.LineBasicMaterial({ color: PALETTE.edgeDark })
     };
 
     /**
-     * Reusable architectural drawing style helper.
-     * Can be applied to primitive meshes or externally loaded PLATEAU GLB/glTF meshes.
-     * @param {THREE.Mesh} mesh
+     * Converts any loaded PLATEAU GLB/glTF Object3D into architectural drawing style
+     * (white/light-gray matte faces + crisp dark-gray/black EdgesGeometry outlines).
+     * @param {THREE.Object3D} root
      * @param {Object} options
      */
-    function applyArchitecturalStyle(mesh, options = {}) {
+    function applyArchitecturalStyle(root, options = {}) {
       const {
         tone = 'white',
         edgeThresholdAngle = 18,
         edgeMaterial = SHARED_MATERIALS.edgeDark
       } = options;
 
-      mesh.material = SHARED_MATERIALS[tone] || SHARED_MATERIALS.white;
-      mesh.castShadow = false;
-      mesh.receiveShadow = false;
+      const faceMat = SHARED_MATERIALS[tone] || SHARED_MATERIALS.white;
 
-      // Remove existing edge overlay if re-styling
-      const prevEdges = mesh.getObjectByName('__arch_edges__');
-      if (prevEdges) mesh.remove(prevEdges);
+      root.traverse((child) => {
+        if (!child.isMesh || !child.geometry) return;
 
-      if (mesh.geometry) {
-        const edgesGeo = new THREE.EdgesGeometry(mesh.geometry, edgeThresholdAngle);
+        child.material = faceMat;
+        child.castShadow = false;
+        child.receiveShadow = false;
+
+        // Avoid duplicate edge overlays
+        const prevEdges = child.getObjectByName('__arch_edges__');
+        if (prevEdges) child.remove(prevEdges);
+
+        const edgesGeo = new THREE.EdgesGeometry(child.geometry, edgeThresholdAngle);
         const edges = new THREE.LineSegments(edgesGeo, edgeMaterial);
         edges.name = '__arch_edges__';
-        mesh.add(edges);
-      }
+        child.add(edges);
+      });
 
-      return mesh;
+      return root;
     }
 
     // =========================================================================
-    // 3. THREE.JS ENGINE SETUP (Lightweight & 60fps mobile-optimized)
+    // 2. THREE.JS ENGINE SETUP (Ultra-lightweight for low-end mobile & PC)
     // =========================================================================
     const canvas = document.getElementById('viewport');
     const renderer = new THREE.WebGLRenderer({
@@ -473,178 +369,88 @@
     });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.setSize(window.innerWidth, window.innerHeight, false);
-    renderer.shadowMap.enabled = false; // Disabled for crisp diagram look & mobile speed
+    renderer.shadowMap.enabled = false;
     renderer.toneMapping = THREE.NoToneMapping;
 
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(PALETTE.bg);
-    scene.fog = new THREE.Fog(PALETTE.fog, 240, 620);
+    scene.fog = new THREE.Fog(PALETTE.fog, 240, 680);
 
     const camera = new THREE.PerspectiveCamera(
       52,
       window.innerWidth / window.innerHeight,
       0.5,
-      1000
+      1200
     );
-    camera.rotation.order = 'YXZ'; // Essential for Minecraft-style yaw/pitch
+    camera.rotation.order = 'YXZ'; // Minecraft-style Yaw/Pitch order
 
-    // Soft, clean architectural lighting (subtle tonal differentiation between faces)
-    const hemiLight = new THREE.HemisphereLight(0xFFFFFF, 0xDCE1E8, 0.88);
+    // Soft, clean architectural lighting
+    const hemiLight = new THREE.HemisphereLight(0xffffff, 0xdce1e8, 0.9);
     scene.add(hemiLight);
 
-    const dirLight = new THREE.DirectionalLight(0xFFFFFF, 0.52);
+    const dirLight = new THREE.DirectionalLight(0xffffff, 0.5);
     dirLight.position.set(160, 260, 120);
     scene.add(dirLight);
 
-    const fillLight = new THREE.DirectionalLight(0xEEF2F6, 0.22);
-    fillLight.position.set(-140, 110, -160);
-    scene.add(fillLight);
+    // Subtle ground grid only (for movement & orientation perception)
+    const grid = new THREE.GridHelper(1000, 100, PALETTE.gridMajor, PALETTE.gridMinor);
+    grid.position.y = 0;
+    scene.add(grid);
+
+    // Container for future PLATEAU .glb models
+    const plateauGroup = new THREE.Group();
+    plateauGroup.name = 'PlateauRoot';
+    scene.add(plateauGroup);
 
     // =========================================================================
-    // 4. SCENE BUILDER (Consumes CITY_DATA)
+    // 3. PLATEAU .GLB LOADER (Ready for future models)
     // =========================================================================
-    function buildCityFromData(data) {
-      const cityGroup = new THREE.Group();
-      cityGroup.name = 'CityRoot';
+    const gltfLoader = new GLTFLoader();
 
-      // 4.1 Ground Plane
-      const groundGeo = new THREE.PlaneGeometry(data.ground.size, data.ground.size);
-      const groundMat = new THREE.MeshBasicMaterial({ color: PALETTE.ground });
-      const ground = new THREE.Mesh(groundGeo, groundMat);
-      ground.rotation.x = -Math.PI / 2;
-      ground.position.y = -0.05;
-      cityGroup.add(ground);
-
-      // Architectural Grid
-      const grid = new THREE.GridHelper(
-        data.ground.size,
-        data.ground.gridDivisions,
-        PALETTE.gridMajor,
-        PALETTE.gridMinor
-      );
-      grid.position.y = 0.0;
-      cityGroup.add(grid);
-
-      // 4.2 Monochrome Roads
-      const roadMat = new THREE.MeshBasicMaterial({
-        color: PALETTE.road,
-        polygonOffset: true,
-        polygonOffsetFactor: 1,
-        polygonOffsetUnits: 1
-      });
-      const roadEdgeMat = new THREE.LineBasicMaterial({ color: PALETTE.roadEdge });
-
-      data.roads.forEach((r) => {
-        const geo = new THREE.PlaneGeometry(r.width, r.length);
-        const mesh = new THREE.Mesh(geo, roadMat);
-        mesh.rotation.x = -Math.PI / 2;
-        mesh.rotation.z = r.rotationY || 0;
-        mesh.position.set(r.x, 0.06, r.z);
-
-        const edges = new THREE.LineSegments(new THREE.EdgesGeometry(geo), roadEdgeMat);
-        mesh.add(edges);
-        cityGroup.add(mesh);
-      });
-
-      // 4.3 Railway Viaducts & Crisp Track Lines
-      const railBedMat = new THREE.MeshLambertMaterial({
-        color: PALETTE.railBed,
-        polygonOffset: true,
-        polygonOffsetFactor: 1,
-        polygonOffsetUnits: 1
-      });
-      const railLineMat = new THREE.LineBasicMaterial({ color: PALETTE.railLine });
-
-      data.railways.forEach((rail) => {
-        const group = new THREE.Group();
-        group.position.set(rail.x, 0, rail.z);
-        group.rotation.y = rail.rotationY || 0;
-
-        // Deck / Bed
-        const deckThickness = rail.elevation > 1 ? 1.8 : 0.35;
-        const deckGeo = new THREE.BoxGeometry(rail.width, deckThickness, rail.length);
-        const deckMesh = new THREE.Mesh(deckGeo, railBedMat);
-        deckMesh.position.y = rail.elevation;
-        deckMesh.add(new THREE.LineSegments(new THREE.EdgesGeometry(deckGeo), SHARED_MATERIALS.edgeSoft));
-        group.add(deckMesh);
-
-        // Parallel crisp track lines on top of deck
-        const trackCount = rail.tracks || 2;
-        const usableWidth = rail.width - 2.4;
-        const linePositions = [];
-        const yTop = rail.elevation + deckThickness / 2 + 0.08;
-
-        for (let i = 0; i < trackCount; i++) {
-          const t = trackCount === 1 ? 0 : (i / (trackCount - 1)) - 0.5;
-          const cx = t * usableWidth;
-          // Two rails per track
-          [-0.45, 0.45].forEach((offset) => {
-            linePositions.push(cx + offset, yTop, -rail.length / 2);
-            linePositions.push(cx + offset, yTop, rail.length / 2);
-          });
-        }
-
-        const railLinesGeo = new THREE.BufferGeometry();
-        railLinesGeo.setAttribute('position', new THREE.Float32BufferAttribute(linePositions, 3));
-        const railLines = new THREE.LineSegments(railLinesGeo, railLineMat);
-        group.add(railLines);
-
-        // Simple piers for elevated viaducts
-        if (rail.elevation > 2) {
-          const pierGeo = new THREE.BoxGeometry(rail.width * 0.65, rail.elevation - deckThickness / 2, 1.8);
-          const pierSpacing = 36;
-          for (let z = -rail.length / 2 + 24; z <= rail.length / 2 - 24; z += pierSpacing) {
-            const pier = new THREE.Mesh(pierGeo, SHARED_MATERIALS.light);
-            pier.position.set(0, (rail.elevation - deckThickness / 2) / 2, z);
-            pier.add(new THREE.LineSegments(new THREE.EdgesGeometry(pierGeo), SHARED_MATERIALS.edgeSoft));
-            group.add(pier);
+    /**
+     * Loads a PLATEAU .glb/.gltf model and applies the architectural drawing style.
+     * Example usage: loadPlateauModel('./models/musashi_kosugi.glb');
+     * @param {string} url
+     * @returns {Promise<THREE.Object3D>}
+     */
+    function loadPlateauModel(url) {
+      return new Promise((resolve, reject) => {
+        gltfLoader.load(
+          url,
+          (gltf) => {
+            const model = gltf.scene;
+            applyArchitecturalStyle(model, { tone: 'white', edgeThresholdAngle: 18 });
+            plateauGroup.add(model);
+            resolve(model);
+          },
+          undefined,
+          (error) => {
+            console.error('Failed to load PLATEAU model:', url, error);
+            reject(error);
           }
-        }
-
-        cityGroup.add(group);
+        );
       });
-
-      // 4.4 Buildings (Architectural Drawing Style)
-      data.buildings.forEach((b) => {
-        const geo = new THREE.BoxGeometry(b.w, b.h, b.d);
-        const mesh = new THREE.Mesh(geo);
-        const yBase = b.yBase || 0;
-        mesh.position.set(b.x, yBase + b.h / 2, b.z);
-        if (b.rotY) mesh.rotation.y = b.rotY;
-        mesh.userData = { id: b.id, height: b.h };
-
-        applyArchitecturalStyle(mesh, {
-          tone: b.tone || 'white',
-          edgeThresholdAngle: 15,
-          edgeMaterial: SHARED_MATERIALS.edgeDark
-        });
-
-        cityGroup.add(mesh);
-      });
-
-      scene.add(cityGroup);
-      return cityGroup;
     }
 
-    buildCityFromData(CITY_DATA);
+    // Expose helper globally for quick console testing if needed
+    window.loadPlateauModel = loadPlateauModel;
 
     // =========================================================================
-    // 5. CAMERA & MINECRAFT-STYLE MOVEMENT ENGINE (PC + Touch Complete)
+    // 4. CAMERA & MINECRAFT-STYLE MOVEMENT ENGINE (PC + Touch Complete)
     // =========================================================================
     const state = {
-      yaw: CITY_DATA.cameraStart.yaw,
-      pitch: CITY_DATA.cameraStart.pitch,
+      yaw: 0,
+      pitch: -0.22,
       moveSpeed: 54,        // meters per second
       verticalSpeed: 38,    // meters per second
       mouseSensitivity: 0.0022,
       touchLookSensitivity: 0.0046,
-      minHeight: 2.0,
-      maxPitch: Math.PI / 2 - 0.05,
-      touchDrawerOpen: false,
-      isTouchDevice: ('ontouchstart' in window) || (navigator.maxTouchPoints > 0)
+      minHeight: 1.8,
+      maxPitch: THREE.MathUtils.degToRad(85),
+      touchDrawerOpen: false
     };
 
-    camera.position.set(...CITY_DATA.cameraStart.position);
+    camera.position.set(0, 35, 80);
     camera.rotation.y = state.yaw;
     camera.rotation.x = state.pitch;
 
@@ -683,29 +489,67 @@
 
     window.addEventListener('blur', () => {
       Object.keys(keys).forEach((k) => { keys[k] = false; });
+      isMouseDragging = false;
+      canvas.classList.remove('dragging');
     });
 
-    // --- PC Pointer Lock & Mouse Look ---
+    // --- PC Pointer Lock + Seamless Left-Drag Fallback ---
+    let isMouseDragging = false;
+    let lastMouseX = 0;
+    let lastMouseY = 0;
+
     canvas.addEventListener('click', () => {
-      if (state.touchDrawerOpen || state.isTouchDevice) return;
+      if (state.touchDrawerOpen) return;
       if (document.pointerLockElement !== canvas && canvas.requestPointerLock) {
         try {
-          canvas.requestPointerLock();
+          const lockPromise = canvas.requestPointerLock();
+          if (lockPromise && typeof lockPromise.catch === 'function') {
+            lockPromise.catch(() => {
+              // Pointer Lock blocked (e.g. sandboxed iframe); drag fallback remains active
+            });
+          }
         } catch (_) {
-          // Ignore pointer lock rejection
+          // Ignore synchronous Pointer Lock errors
         }
       }
     });
 
+    // Fallback: left-mouse-drag rotates ONLY the camera when not Pointer Locked
+    canvas.addEventListener('mousedown', (e) => {
+      if (e.button !== 0 || document.pointerLockElement === canvas) return;
+      isMouseDragging = true;
+      lastMouseX = e.clientX;
+      lastMouseY = e.clientY;
+      canvas.classList.add('dragging');
+    });
+
+    window.addEventListener('mouseup', () => {
+      if (isMouseDragging) {
+        isMouseDragging = false;
+        canvas.classList.remove('dragging');
+      }
+    });
+
     document.addEventListener('mousemove', (e) => {
-      if (document.pointerLockElement !== canvas) return;
-      state.yaw -= e.movementX * state.mouseSensitivity;
-      state.pitch -= e.movementY * state.mouseSensitivity;
-      state.pitch = Math.max(-state.maxPitch, Math.min(state.maxPitch, state.pitch));
+      if (document.pointerLockElement === canvas) {
+        // Pointer Locked: browser hides cursor, mouse rotates ONLY the camera
+        state.yaw -= e.movementX * state.mouseSensitivity;
+        state.pitch -= e.movementY * state.mouseSensitivity;
+        state.pitch = Math.max(-state.maxPitch, Math.min(state.maxPitch, state.pitch));
+      } else if (isMouseDragging) {
+        // Fallback drag mode: rotates ONLY the camera while crosshair stays fixed at center
+        const dx = e.clientX - lastMouseX;
+        const dy = e.clientY - lastMouseY;
+        lastMouseX = e.clientX;
+        lastMouseY = e.clientY;
+        state.yaw -= dx * state.mouseSensitivity * 1.25;
+        state.pitch -= dy * state.mouseSensitivity * 1.25;
+        state.pitch = Math.max(-state.maxPitch, Math.min(state.maxPitch, state.pitch));
+      }
     });
 
     // =========================================================================
-    // 6. TOUCH UI & MULTI-TOUCH HANDLERS (Independent touch IDs)
+    // 5. TOUCH UI & MULTI-TOUCH HANDLERS (Independent touch IDs)
     // =========================================================================
     const toggleBtn = document.getElementById('touch-toggle-btn');
     const touchDrawer = document.getElementById('touch-drawer');
