@@ -397,6 +397,48 @@
     grid.position.y = 0;
     scene.add(grid);
 
+    // =========================================================================
+    // 2.5 GROUND MAP LAYER (Optional ./map.png under buildings)
+    // =========================================================================
+    const MAP_CONFIG = {
+      url: './map.png',   // GitHubの同じ場所に置いた地図画像ファイル名
+      width: 1000,        // 地図の横幅（メートル換算・縮尺調整用）
+      depth: 1000,        // 地図の縦幅（メートル換算・縮尺調整用）
+      offsetX: 0,         // 東西のズレ微調整（＋で東/右、－で西/左）
+      offsetZ: 0,         // 南北のズレ微調整（＋で南/手前、－で北/奥）
+      rotationDeg: 0,     // 回転微調整（度数法）
+      opacity: 0.72,      // 地図の濃さ（0〜1）
+      y: -0.05            // 建物と重ならないようわずかに下に配置
+    };
+
+    const textureLoader = new THREE.TextureLoader();
+    textureLoader.load(
+      MAP_CONFIG.url,
+      (texture) => {
+        texture.colorSpace = THREE.SRGBColorSpace;
+        texture.anisotropy = renderer.capabilities.getMaxAnisotropy();
+
+        const mapGeo = new THREE.PlaneGeometry(MAP_CONFIG.width, MAP_CONFIG.depth);
+        const mapMat = new THREE.MeshBasicMaterial({
+          map: texture,
+          transparent: true,
+          opacity: MAP_CONFIG.opacity,
+          depthWrite: false
+        });
+
+        const mapMesh = new THREE.Mesh(mapGeo, mapMat);
+        mapMesh.rotation.x = -Math.PI / 2;
+        mapMesh.rotation.z = THREE.MathUtils.degToRad(MAP_CONFIG.rotationDeg);
+        mapMesh.position.set(MAP_CONFIG.offsetX, MAP_CONFIG.y, MAP_CONFIG.offsetZ);
+        mapMesh.name = 'GroundMap';
+        scene.add(mapMesh);
+      },
+      undefined,
+      () => {
+        // map.png がまだアップロードされていない場合は何もしない（グリッドのみ表示）
+      }
+    );
+
     // Container for future PLATEAU .glb models
     const plateauGroup = new THREE.Group();
     plateauGroup.name = 'PlateauRoot';
