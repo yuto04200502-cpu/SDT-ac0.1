@@ -306,7 +306,6 @@
       edgeDark: 0x222222
     };
 
-    // Shared matte materials with polygonOffset to prevent z-fighting with outlines
     const SHARED_MATERIALS = {
       white: new THREE.MeshLambertMaterial({
         color: PALETTE.faceWhite,
@@ -323,12 +322,6 @@
       edgeDark: new THREE.LineBasicMaterial({ color: PALETTE.edgeDark })
     };
 
-    /**
-     * Converts any loaded PLATEAU GLB/glTF Object3D into architectural drawing style
-     * (white/light-gray matte faces + crisp dark-gray/black EdgesGeometry outlines).
-     * @param {THREE.Object3D} root
-     * @param {Object} options
-     */
     function applyArchitecturalStyle(root, options = {}) {
       const {
         tone = 'white',
@@ -345,7 +338,6 @@
         child.castShadow = false;
         child.receiveShadow = false;
 
-        // Avoid duplicate edge overlays
         const prevEdges = child.getObjectByName('__arch_edges__');
         if (prevEdges) child.remove(prevEdges);
 
@@ -359,7 +351,7 @@
     }
 
     // =========================================================================
-    // 2. THREE.JS ENGINE SETUP (Ultra-lightweight for low-end mobile & PC)
+    // 2. THREE.JS ENGINE SETUP
     // =========================================================================
     const canvas = document.getElementById('viewport');
     const renderer = new THREE.WebGLRenderer({
@@ -374,17 +366,16 @@
 
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(PALETTE.bg);
-    scene.fog = new THREE.Fog(PALETTE.fog, 240, 680);
+    scene.fog = new THREE.Fog(PALETTE.fog, 280, 760);
 
     const camera = new THREE.PerspectiveCamera(
       52,
       window.innerWidth / window.innerHeight,
       0.5,
-      1200
+      1400
     );
-    camera.rotation.order = 'YXZ'; // Minecraft-style Yaw/Pitch order
+    camera.rotation.order = 'YXZ';
 
-    // Soft, clean architectural lighting
     const hemiLight = new THREE.HemisphereLight(0xffffff, 0xdce1e8, 0.9);
     scene.add(hemiLight);
 
@@ -392,69 +383,107 @@
     dirLight.position.set(160, 260, 120);
     scene.add(dirLight);
 
-    // Subtle ground grid only (for movement & orientation perception)
-    const grid = new THREE.GridHelper(1000, 100, PALETTE.gridMajor, PALETTE.gridMinor);
-    grid.position.y = 0;
+    // Subtle ground grid (fallback & scale guide)
+    const grid = new THREE.GridHelper(1200, 120, PALETTE.gridMajor, PALETTE.gridMinor);
+    grid.position.y = -0.02;
     scene.add(grid);
 
     // =========================================================================
-    // 2.5 GROUND MAP LAYER (Optional ./map.png under buildings)
+    // 2.5 AUTO-SCALED GSI PALE MAP TILES (Real-world meters, Monochrome)
+    //     建物（PLATEAU）の縮尺は絶対にいじらず、地図側を実寸で下に敷きます
     // =========================================================================
-    const MAP_CONFIG = {
-      url: './map.png',   // GitHubの同じ場所に置いた地図画像ファイル名
-      width: 1000,        // 地図の横幅（メートル換算・縮尺調整用）
-      depth: 1000,        // 地図の縦幅（メートル換算・縮尺調整用）
-      offsetX: 0,         // 東西のズレ微調整（＋で東/右、－で西/左）
-      offsetZ: 0,         // 南北のズレ微調整（＋で南/手前、－で北/奥）
-      rotationDeg: 0,     // 回転微調整（度数法）
-      opacity: 0.72,      // 地図の濃さ（0〜1）
-      y: -0.05            // 建物と重ならないようわずかに下に配置
+    const TILE_CONFIG = {
+      centerLat: 35.5765,   // 武蔵小杉駅周辺の緯度
+      centerLon: 139.6595,  // 武蔵小杉駅周辺の経度
+      zoom: 17,             // 地図の細かさ（17 = 街歩き・建物単位に最適）
+      radius: 2,            // 中心から上下左右に何枚ずつ読み込むか（2 = 5x5枚で軽量）
+      offsetX: 0,           // 東西の位置微調整（メートル単位）
+      offsetZ: 0,           // 南北の位置微調整（メートル単位）
+      opacity: 0.65,        // 地図の薄さ（0〜1）
+      y: -0.08              // グリッド・建物の少し下
     };
 
-    const textureLoader = new THREE.TextureLoader();
-    textureLoader.load(
-      MAP_CONFIG.url,
-      (texture) => {
-        texture.colorSpace = THREE.SRGBColorSpace;
-        texture.anisotropy = renderer.capabilities.getMaxAnisotropy();
+    const mapGroup = new THREE.Group();
+    mapGroup.name = 'GSIBaseMap';
+    mapGroup.position.set(TILE_CONFIG.offsetX, TILE_CONFIG.y, TILE_CONFIG.offsetZ);
+    scene.add(mapGroup);
 
-        const mapGeo = new THREE.PlaneGeometry(MAP_CONFIG.width, MAP_CONFIG.depth);
-        const mapMat = new THREE.MeshBasicMaterial({
-          map: texture,
-          transparent: true,
-          opacity: MAP_CONFIG.opacity,
-          depthWrite: false
-        });
+    function latLonToTileFloat(lat, lon, z) {
+      const n = Math.pow(2, z);
+      const x = ((lon + 180) / 360) * n;
+      const latRad = (lat * Math.PI) / 180;
+      const y = ((1 - Math.log(Math.tan(latRad) + 1 / Math.cos(latRad)) / Math.PI) / 2) * n;
+      return { x, y };
+    }
 
-        const mapMesh = new THREE.Mesh(mapGeo, mapMat);
-        mapMesh.rotation.x = -Math.PI / 2;
-        mapMesh.rotation.z = THREE.MathUtils.degToRad(MAP_CONFIG.rotationDeg);
-        mapMesh.position.set(MAP_CONFIG.offsetX, MAP_CONFIG.y, MAP_CONFIG.offsetZ);
-        mapMesh.name = 'GroundMap';
-        scene.add(mapMesh);
-      },
-      undefined,
-      () => {
-        // map.png がまだアップロードされていない場合は何もしない（グリッドのみ表示）
+    // 緯度に応じた1タイルの実寸（メートル）を計算
+    function getTileSizeMeters(lat, z) {
+      const earthCircumference = 40075016.686;
+      return (earthCircumference * Math.cos((lat * Math.PI) / 180)) / Math.pow(2, z);
+    }
+
+    function loadGSIMonochromeTiles() {
+      const { centerLat, centerLon, zoom, radius, opacity } = TILE_CONFIG;
+      const centerTile = latLonToTileFloat(centerLat, centerLon, zoom);
+      const baseTileX = Math.floor(centerTile.x);
+      const baseTileY = Math.floor(centerTile.y);
+      const tileSizeMeters = getTileSizeMeters(centerLat, zoom);
+
+      const tileGeo = new THREE.PlaneGeometry(tileSizeMeters, tileSizeMeters);
+
+      for (let dx = -radius; dx <= radius; dx++) {
+        for (let dy = -radius; dy <= radius; dy++) {
+          const tx = baseTileX + dx;
+          const ty = baseTileY + dy;
+          const url = `https://cyberjapandata.gsi.go.jp/xyz/pale/${zoom}/${tx}/${ty}.png`;
+
+          // CORS対応＆モノトーン加工のためCanvas経由でテクスチャ化
+          const img = new Image();
+          img.crossOrigin = 'anonymous';
+          img.onload = () => {
+            const c = document.createElement('canvas');
+            c.width = 256;
+            c.height = 256;
+            const ctx = c.getContext('2d');
+            ctx.filter = 'grayscale(100%) contrast(105%) brightness(104%)';
+            ctx.drawImage(img, 0, 0, 256, 256);
+
+            const tex = new THREE.CanvasTexture(c);
+            tex.colorSpace = THREE.SRGBColorSpace;
+            tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+
+            const mat = new THREE.MeshBasicMaterial({
+              map: tex,
+              transparent: true,
+              opacity,
+              depthWrite: false
+            });
+
+            const mesh = new THREE.Mesh(tileGeo, mat);
+            mesh.rotation.x = -Math.PI / 2;
+
+            // centerTile（小数含む）からの実寸メートル位置を計算
+            const posX = (tx + 0.5 - centerTile.x) * tileSizeMeters;
+            const posZ = (ty + 0.5 - centerTile.y) * tileSizeMeters;
+            mesh.position.set(posX, 0, posZ);
+            mapGroup.add(mesh);
+          };
+          img.src = url;
+        }
       }
-    );
+    }
 
-    // Container for future PLATEAU .glb models
+    loadGSIMonochromeTiles();
+
+    // =========================================================================
+    // 3. PLATEAU .GLB LOADER (city.glb)
+    // =========================================================================
     const plateauGroup = new THREE.Group();
     plateauGroup.name = 'PlateauRoot';
     scene.add(plateauGroup);
 
-    // =========================================================================
-    // 3. PLATEAU .GLB LOADER (Ready for future models)
-    // =========================================================================
     const gltfLoader = new GLTFLoader();
 
-    /**
-     * Loads a PLATEAU .glb/.gltf model and applies the architectural drawing style.
-     * Example usage: loadPlateauModel('./models/musashi_kosugi.glb');
-     * @param {string} url
-     * @returns {Promise<THREE.Object3D>}
-     */
     function loadPlateauModel(url) {
       return new Promise((resolve, reject) => {
         gltfLoader.load(
@@ -474,22 +503,17 @@
       });
     }
 
-    // Expose helper globally for quick console testing if needed
     window.loadPlateauModel = loadPlateauModel;
 
-    // Auto-load city.glb from the same directory (GitHub root)
     loadPlateauModel('./city.glb')
       .then((model) => {
-        // Center the model at X=0, Z=0 and place its bottom on Y=0 so it's easy to find
         const box = new THREE.Box3().setFromObject(model);
         const center = box.getCenter(new THREE.Vector3());
         model.position.x -= center.x;
         model.position.z -= center.z;
         model.position.y -= box.min.y;
       })
-      .catch(() => {
-        // Error is already logged in loadPlateauModel
-      });
+      .catch(() => {});
 
     // =========================================================================
     // 4. CAMERA & MINECRAFT-STYLE MOVEMENT ENGINE (PC + Touch Complete)
@@ -497,8 +521,8 @@
     const state = {
       yaw: 0,
       pitch: -0.22,
-      moveSpeed: 54,        // meters per second
-      verticalSpeed: 38,    // meters per second
+      moveSpeed: 54,
+      verticalSpeed: 38,
       mouseSensitivity: 0.0022,
       touchLookSensitivity: 0.0046,
       minHeight: 1.8,
@@ -510,7 +534,6 @@
     camera.rotation.y = state.yaw;
     camera.rotation.x = state.pitch;
 
-    // Keyboard input state
     const keys = {
       KeyW: false,
       KeyS: false,
@@ -521,15 +544,13 @@
       ShiftRight: false
     };
 
-    // Touch input state (normalized -1..1)
     const touchInput = {
-      moveX: 0, // -1 left, +1 right
-      moveY: 0, // +1 forward, -1 backward
+      moveX: 0,
+      moveY: 0,
       up: false,
       down: false
     };
 
-    // --- PC Keyboard Listeners ---
     window.addEventListener('keydown', (e) => {
       if (e.code in keys) {
         keys[e.code] = true;
@@ -549,7 +570,6 @@
       canvas.classList.remove('dragging');
     });
 
-    // --- PC Pointer Lock + Seamless Left-Drag Fallback ---
     let isMouseDragging = false;
     let lastMouseX = 0;
     let lastMouseY = 0;
@@ -560,17 +580,12 @@
         try {
           const lockPromise = canvas.requestPointerLock();
           if (lockPromise && typeof lockPromise.catch === 'function') {
-            lockPromise.catch(() => {
-              // Pointer Lock blocked (e.g. sandboxed iframe); drag fallback remains active
-            });
+            lockPromise.catch(() => {});
           }
-        } catch (_) {
-          // Ignore synchronous Pointer Lock errors
-        }
+        } catch (_) {}
       }
     });
 
-    // Fallback: left-mouse-drag rotates ONLY the camera when not Pointer Locked
     canvas.addEventListener('mousedown', (e) => {
       if (e.button !== 0 || document.pointerLockElement === canvas) return;
       isMouseDragging = true;
@@ -588,12 +603,10 @@
 
     document.addEventListener('mousemove', (e) => {
       if (document.pointerLockElement === canvas) {
-        // Pointer Locked: browser hides cursor, mouse rotates ONLY the camera
         state.yaw -= e.movementX * state.mouseSensitivity;
         state.pitch -= e.movementY * state.mouseSensitivity;
         state.pitch = Math.max(-state.maxPitch, Math.min(state.maxPitch, state.pitch));
       } else if (isMouseDragging) {
-        // Fallback drag mode: rotates ONLY the camera while crosshair stays fixed at center
         const dx = e.clientX - lastMouseX;
         const dy = e.clientY - lastMouseY;
         lastMouseX = e.clientX;
@@ -605,7 +618,7 @@
     });
 
     // =========================================================================
-    // 5. TOUCH UI & MULTI-TOUCH HANDLERS (Independent touch IDs)
+    // 5. TOUCH UI & MULTI-TOUCH HANDLERS
     // =========================================================================
     const toggleBtn = document.getElementById('touch-toggle-btn');
     const touchDrawer = document.getElementById('touch-drawer');
@@ -621,11 +634,9 @@
       touchDrawer.classList.toggle('open', open);
       touchDrawer.setAttribute('aria-hidden', String(!open));
 
-      // Release Pointer Lock if open
       if (open && document.pointerLockElement === canvas && document.exitPointerLock) {
         document.exitPointerLock();
       }
-      // Reset touch movement when closing
       if (!open) {
         resetJoystick();
         touchInput.up = false;
@@ -640,7 +651,6 @@
       setTouchDrawer(!state.touchDrawerOpen);
     });
 
-    // --- 6.1 Virtual Joystick (Multi-touch safe) ---
     let joyTouchId = null;
     const joyMaxRadius = 42;
 
@@ -659,7 +669,7 @@
 
       joystickKnob.style.transform = `translate3d(${dx}px, ${dy}px, 0)`;
       touchInput.moveX = dx / joyMaxRadius;
-      touchInput.moveY = -dy / joyMaxRadius; // Up on screen = forward (+1)
+      touchInput.moveY = -dy / joyMaxRadius;
     }
 
     function resetJoystick() {
@@ -703,7 +713,6 @@
     joystickZone.addEventListener('touchend', endJoystick, { passive: false });
     joystickZone.addEventListener('touchcancel', endJoystick, { passive: false });
 
-    // Also allow mouse drag on joystick for desktop testing of touch UI
     let joyMouseDown = false;
     joystickZone.addEventListener('mousedown', (e) => {
       e.stopPropagation();
@@ -722,7 +731,6 @@
       }
     });
 
-    // --- 6.2 Vertical Hold Buttons (Up = Space, Down = Shift) ---
     function bindHoldButton(el, prop) {
       const activeIds = new Set();
 
@@ -752,7 +760,6 @@
       el.addEventListener('touchend', onTouchEnd, { passive: false });
       el.addEventListener('touchcancel', onTouchEnd, { passive: false });
 
-      // Mouse support for desktop testing
       el.addEventListener('mousedown', (e) => {
         e.stopPropagation();
         setPressed(true);
@@ -765,7 +772,6 @@
     bindHoldButton(btnUp, 'up');
     bindHoldButton(btnDown, 'down');
 
-    // --- 6.3 Canvas Touch-Drag Camera Look (Multi-touch safe) ---
     let lookTouchId = null;
     let lastLookX = 0;
     let lastLookY = 0;
@@ -809,7 +815,7 @@
     canvas.addEventListener('touchcancel', endLookTouch, { passive: false });
 
     // =========================================================================
-    // 7. MAIN LOOP & RESIZE HANDLER
+    // 6. MAIN LOOP & RESIZE HANDLER
     // =========================================================================
     const forwardVec = new THREE.Vector3();
     const rightVec = new THREE.Vector3();
@@ -819,21 +825,18 @@
     function animate(now) {
       requestAnimationFrame(animate);
 
-      const dt = Math.min((now - lastTime) / 1000, 0.1); // Cap delta for tab-switch stability
+      const dt = Math.min((now - lastTime) / 1000, 0.1);
       lastTime = now;
 
-      // Apply camera orientation
       camera.rotation.y = state.yaw;
       camera.rotation.x = state.pitch;
 
-      // Compute horizontal movement axes relative to camera yaw
       forwardVec.set(-Math.sin(state.yaw), 0, -Math.cos(state.yaw));
       rightVec.set(Math.cos(state.yaw), 0, -Math.sin(state.yaw));
 
       let inputForward = (keys.KeyW ? 1 : 0) - (keys.KeyS ? 1 : 0) + touchInput.moveY;
       let inputRight = (keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0) + touchInput.moveX;
 
-      // Clamp combined vector length to 1
       const horizLen = Math.hypot(inputForward, inputRight);
       if (horizLen > 1) {
         inputForward /= horizLen;
@@ -847,7 +850,6 @@
         camera.position.addScaledVector(moveVec, state.moveSpeed * dt);
       }
 
-      // Vertical movement (Space = Up, Shift = Down)
       const moveUp = (keys.Space || touchInput.up) ? 1 : 0;
       const moveDown = (keys.ShiftLeft || keys.ShiftRight || touchInput.down) ? 1 : 0;
       const verticalDir = moveUp - moveDown;
@@ -873,7 +875,6 @@
 
     window.addEventListener('resize', handleResize);
 
-    // Start render loop on load
     window.onload = () => {
       handleResize();
       lastTime = performance.now();
