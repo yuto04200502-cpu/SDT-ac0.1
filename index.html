@@ -592,23 +592,28 @@
           const model = gltf.scene;
           applyArchitecturalStyle(model);
 
-          // 強制的に(0,0)へ戻さず、EPSG:6677の原点座標から計算でOSM地図と一致させる
-          model.position.x = -SCENE_ORIGIN_6677.east;
-          model.position.z = SCENE_ORIGIN_6677.north;
+          // 変換前の元の座標位置を確認
+          const rawBox = new THREE.Box3().setFromObject(model);
+          const rawCenter = new THREE.Vector3();
+          if (!rawBox.isEmpty()) {
+            rawBox.getCenter(rawCenter);
+          }
+
+          // EPSG:6677の実寸座標（数万m単位）が残っている場合のみ、原点オフセットを適用してOSMと一致させる
+          const hasRealWorldCoords = Math.abs(rawCenter.x) > 5000 || Math.abs(rawCenter.z) > 5000;
+          if (hasRealWorldCoords) {
+            model.position.x = -SCENE_ORIGIN_6677.east;
+            model.position.z = SCENE_ORIGIN_6677.north;
+          }
 
           const box = new THREE.Box3().setFromObject(model);
           if (!box.isEmpty()) {
             // 高さの基準だけ地面(y=0)に揃える
             model.position.y -= box.min.y;
-
-            const center = new THREE.Vector3();
-            box.getCenter(center);
-            camera.position.set(center.x, 180, center.z + 280);
-            yaw = 0;
-            pitch = -0.45;
           }
 
           plateauGroup.add(model);
+          console.log('PLATEAU loaded:', { hasRealWorldCoords, rawCenter });
         },
         undefined,
         (error) => {
