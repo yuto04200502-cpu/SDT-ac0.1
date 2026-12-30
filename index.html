@@ -435,6 +435,20 @@
     // Expose helper globally for quick console testing if needed
     window.loadPlateauModel = loadPlateauModel;
 
+    // Auto-load city.glb from the same directory (GitHub root)
+    loadPlateauModel('./city.glb')
+      .then((model) => {
+        // Center the model at X=0, Z=0 and place its bottom on Y=0 so it's easy to find
+        const box = new THREE.Box3().setFromObject(model);
+        const center = box.getCenter(new THREE.Vector3());
+        model.position.x -= center.x;
+        model.position.z -= center.z;
+        model.position.y -= box.min.y;
+      })
+      .catch(() => {
+        // Error is already logged in loadPlateauModel
+      });
+
     // =========================================================================
     // 4. CAMERA & MINECRAFT-STYLE MOVEMENT ENGINE (PC + Touch Complete)
     // =========================================================================
